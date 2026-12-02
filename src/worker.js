@@ -49,6 +49,8 @@ export class City {
       r._full = false; if (r._dirty) r._dirty.clear(); if (!msg) return; for (const x of r) { try { x.ws.send(msg); } catch (e) { } } }, 66); }
   // ---- admin gifts: money, cars and properties, sent to a player by their in-game name ----
   nameOf(c) { const n = c.presence && c.presence.nm; return typeof n === 'string' ? n.trim().toLowerCase().slice(0, 18) : ''; }
+  // every name a player answers to: the tag above their head and their character name
+  namesOf(c) { const p = c.presence || {}, out = []; for (const n of [p.nm, p.cn]) if (typeof n === 'string' && n.trim()) out.push(n.trim().toLowerCase().slice(0, 18)); return out; }
   async gift(c, d) {
     const ack = (ok, msg, extra) => this.send(c, Object.assign({ t: 'msg', topic: 'giftAck', peer: c.peer, data: { ok, msg } }, extra || {}));
     if (!d || typeof d !== 'object') return ack(false, 'Bad gift.');
@@ -62,16 +64,16 @@ export class City {
     else return ack(false, 'Unknown gift type.');
     const from = typeof d.from === 'string' ? d.from.slice(0, 18) : 'Admin', note = typeof d.note === 'string' ? d.note.slice(0, 120) : '';
     const g = { id: crypto.randomUUID(), kind, val, from, note, at: now };
-    let n = 0; for (const r of this.rooms.values()) for (const x of r) if (this.nameOf(x) === to) { this.send(x, { t: 'msg', topic: 'gift', peer: c.peer, data: g }); n++; }
+    let n = 0; for (const r of this.rooms.values()) for (const x of r) if (this.namesOf(x).includes(to)) { this.send(x, { t: 'msg', topic: 'gift', peer: c.peer, data: g }); n++; }
     if (n) return ack(true, 'Delivered to ' + d.to.trim() + '.');
     const key = 'gift:' + to, list = (await this.state.storage.get(key)) || []; if (list.length >= 50) return ack(false, d.to.trim() + ' already has 50 gifts waiting.');
     list.push(g); await this.state.storage.put(key, list);
     return ack(true, d.to.trim() + ' isn\'t online right now — it\'ll arrive on their phone next time they play.');
   }
   async deliverPending(c) {
-    const nm = this.nameOf(c); if (!nm || c.giftChecked === nm) return; c.giftChecked = nm;
-    const key = 'gift:' + nm, list = await this.state.storage.get(key); if (!list || !list.length) return;
-    await this.state.storage.delete(key); for (const g of list) this.send(c, { t: 'msg', topic: 'gift', peer: 'admin', data: g });
+    const names = this.namesOf(c), sig = names.join('|'); if (!names.length || c.giftChecked === sig) return; c.giftChecked = sig;
+    for (const nm of names) { const key = 'gift:' + nm, list = await this.state.storage.get(key); if (!list || !list.length) continue;
+      await this.state.storage.delete(key); for (const g of list) this.send(c, { t: 'msg', topic: 'gift', peer: 'admin', data: g }); }
   }
   async notify(p, data) { const set = this.watchers.get(p); if (set) for (const w of set) this.send(w.c, { t: 'snap', sub: w.sub, path: p, data }); }
   async handle(c, text) {

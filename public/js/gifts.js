@@ -6,6 +6,16 @@
    Command line: gift <name> cash <amount> · gift <name> car <car> · gift <name> prop <property> */
 const Gifts = {
   room: null, queue: [], seen: null,
+  myName() { try { return String(Player.name || '').replace(/[^\w .\-']/g, '').trim().slice(0, 18); } catch (e) { return ''; } },
+  // a big banner across the top of the screen
+  banner(title, line) {
+    let b = document.getElementById('giftBanner'); if (!b) { b = document.createElement('div'); b.id = 'giftBanner';
+      b.style.cssText = 'position:fixed;left:50%;top:70px;transform:translateX(-50%) scale(.9);opacity:0;z-index:9999;pointer-events:none;padding:14px 26px;border-radius:14px;background:linear-gradient(135deg,rgba(20,60,30,.95),rgba(10,30,18,.95));border:2px solid #3ddc84;box-shadow:0 8px 30px rgba(0,0,0,.5),0 0 24px rgba(61,220,132,.35);color:#fff;font:600 15px Inter,system-ui,sans-serif;text-align:center;transition:opacity .25s,transform .25s;max-width:80vw';
+      document.body.appendChild(b); }
+    b.innerHTML = '<div style="font-size:22px;color:#3ddc84;margin-bottom:4px">' + esc(title) + '</div><div>' + esc(line) + '</div>';
+    requestAnimationFrame(() => { b.style.opacity = '1'; b.style.transform = 'translateX(-50%) scale(1)'; });
+    clearTimeout(this._bT); this._bT = setTimeout(() => { b.style.opacity = '0'; b.style.transform = 'translateX(-50%) scale(.9)'; }, 5500);
+  },
   fmtVal(g) {
     if (g.kind === 'cash') return fmtMoney(g.val);
     if (g.kind === 'car') return (CAR[g.val] ? CAR[g.val].name : g.val);
@@ -16,6 +26,8 @@ const Gifts = {
     try {
       if (!window.claude || !window.claude.use) return;
       const r = await window.claude.use('room'); if (!r) return; this.room = r;
+      // also tell the server our character name (the one typed at the start), so a gift can find us by either name
+      if (!r._cnWrap) { r._cnWrap = true; const pr = r.presence.bind(r); r.presence = (p) => pr(p && typeof p === 'object' ? Object.assign({}, p, { cn: Gifts.myName() }) : p); }
       r.on('gift', (m) => { if (m && m.data) { this.queue.push(m.data); this.flush(); } });
       r.on('giftAck', (m) => { const d = (m && m.data) || {}; try { Admin.print((d.ok ? '✓ ' : '✗ ') + (d.msg || '')); } catch (e) { } if (d.ok) HUD.toast(d.msg); });
     } catch (e) { }
@@ -36,25 +48,27 @@ const Gifts = {
     else if (g.kind === 'prop') { const p = typeof PROP !== 'undefined' && PROP[g.val]; if (!p) return;
       if (Player.props.includes(p.id)) what = p.name + ' (you already own it)'; else { Player.props.push(p.id); Props.refresh && Props.refresh(); what = p.name; } }
     else return;
-    const text = 'You\'ve been gifted ' + what + '!' + (g.note ? ' "' + g.note + '"' : '');
-    try { Phone.logMsg(from + ' 🎁', text); if (Phone.open && Phone.screen === 'msgs') Phone.render(); } catch (e) { }
-    HUD.toast('🎁 ' + from + ' sent you ' + what + ' — check your phone (K)'); try { Sound.pass(); } catch (e) { }
+    const text = g.kind === 'cash' ? from + ' added ' + what + ' to your bank account.' + (g.note ? ' "' + g.note + '"' : '') : 'You\'ve been gifted ' + what + '!' + (g.note ? ' "' + g.note + '"' : '');
+    try { Phone.logMsg(from + (g.kind === 'cash' ? ' 💰' : ' 🎁'), text); if (Phone.open && Phone.screen === 'msgs') Phone.render(); } catch (e) { }
+    if (g.kind === 'cash') this.banner('+' + what, from + ' added ' + what + ' to your bank account');
+    else this.banner('🎁 Gift from ' + from, 'You got ' + what);
+    HUD.toast((g.kind === 'cash' ? '💰 ' : '🎁 ') + text + ' (Phone: K)'); try { Sound.pass(); } catch (e) { }
     Save.dirty = true; try { Save.save('gift', true); } catch (e) { }
   },
   send(to, kind, val, note) {
     if (!this.room) { Admin.print('✗ Gifts only work on the multiplayer website.'); return; }
     to = String(to || '').trim(); if (!to) { Admin.print('✗ Type the player\'s name.'); return; }
-    this.room.emit('gift', { pass: Admin._pass || '', to, kind, val, note: note || '', from: Player.pub() });
+    this.room.emit('gift', { pass: Admin._pass || '', to, kind, val, note: note || '', from: this.myName() || Player.pub() });
     Admin.print('Sending ' + this.fmtVal({ kind, val }) + ' to ' + to + '…');
   },
   // ---- the admin console section ----
   section() {
     const cars = [...CARS].sort((a, b) => a.name.localeCompare(b.name)).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
     const props = PROPERTIES.map(p => `<option value="${p.id}">${esc(p.name)} · ${esc(p.area)}</option>`).join('');
-    const online = [...Net.remotes.values()].map(r => r.name).filter(Boolean);
+    const online = [...new Set([...Net.remotes.values()].map(r => (r._last && typeof r._last.cn === 'string' && r._last.cn.trim()) || r.name).filter(Boolean))];
     const d = document.createElement('div'); d.className = 'acsec wide'; d.id = 'giftSec';
     d.innerHTML = `<h4>Gift a player <span class="uni">THEM</span></h4>
-      <div class="muted">Type their name (the one above their head). It shows up on their phone — instantly if they're online, or next time they play.</div>
+      <div class="muted">Type their character name, or the name above their head. It shows up on their phone — instantly if they're online, or next time they play.</div>
       <div class="row" style="align-items:center"><input id="gfTo" placeholder="Player name" maxlength="18" autocomplete="off" style="flex:1;padding:8px;border-radius:6px;border:1px solid var(--line);background:#0b0d12;color:#fff">
         <select id="gfKind" style="padding:8px;border-radius:6px;background:#0b0d12;color:#fff;border:1px solid var(--line)"><option value="cash">Money</option><option value="car">Car</option><option value="prop">Property</option></select></div>
       <div class="row" style="align-items:center"><input id="gfCash" type="number" min="1" step="1000" value="100000" style="flex:1;padding:8px;border-radius:6px;border:1px solid var(--line);background:#0b0d12;color:#fff">
