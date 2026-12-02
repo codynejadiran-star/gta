@@ -3,6 +3,7 @@
 //   GET /ws        → WebSocket into the city (one Durable Object holds everyone + the shared saves)
 //   GET /healthz   → "ok"
 // The page talks to it through public/mp-bridge.js, which gives the game the same room/db/user calls it has on claude.ai.
+const TOPIC_RATE = { chat: 3, kill: 3, hit: 60, fx: 20 };
 const MAX_MSG = 64 * 1024, MAX_PLAYERS = 64, TOPICS = new Set(['hit', 'fx', 'chat', 'kill']);
 
 export default {
@@ -89,9 +90,16 @@ export class City {
         r.add(c); c.room = name; this.send(c, { t: 'joined', room: name, peer: c.peer }); this.peersChanged(r); return;
       }
       case 'leave': this.leave(c); return;
-      case 'presence': { if (!c.room) return; c.presence = m.p && typeof m.p === 'object' ? m.p : null; const first = !c._seen; c._seen = true; this.peersChanged(this.rooms.get(c.room), first ? null : c); await this.deliverPending(c); return; }
+      case 'presence': { if (!c.room) return; if (m.p && JSON.stringify(m.p).length > 4096) return;   // oversized presence would be re-sent to everyone
+        c.presence = m.p && typeof m.p === 'object' ? m.p : null; const first = !c._seen; c._seen = true; this.peersChanged(this.rooms.get(c.room), first ? null : c); await this.deliverPending(c); return; }
       case 'emit': { if (m.topic === 'gift') return this.gift(c, m.data);
-        if (!c.room || !TOPICS.has(m.topic)) return; const r = this.rooms.get(c.room); if (r) for (const x of r) this.send(x, { t: 'msg', topic: m.topic, peer: c.peer, data: m.data, sameTab: x === c }); return; }
+        if (!c.room || !TOPICS.has(m.topic)) return;
+        // per-topic flood limits (a stuck key or a cheat can't spam everyone's screen)
+        const lim = TOPIC_RATE[m.topic] || 20, tk = c.tk || (c.tk = {}), b = tk[m.topic] || (tk[m.topic] = { n: 0, t: now }); if (now - b.t > 1000) { b.t = now; b.n = 0; } if (++b.n > lim) return;
+        const body = JSON.stringify(m.data === undefined ? null : m.data); if (body.length > 8192) return;
+        const r = this.rooms.get(c.room); if (!r) return;
+        const head = '{"t":"msg","topic":' + JSON.stringify(m.topic) + ',"peer":' + JSON.stringify(c.peer) + ',"data":' + body, other = head + ',"sameTab":false}', mine = head + ',"sameTab":true}';
+        for (const x of r) { try { x.ws.send(x === c ? mine : other); } catch (e) { } } return; }
       case 'get': { if (!validPath(m.path) || !canRead(c.uid, m.path)) return this.send(c, { t: 'res', id: m.id, err: 'denied' }); const v = await db.get('d:' + m.path); return this.send(c, { t: 'res', id: m.id, data: v === undefined ? null : v }); }
       case 'set': case 'update': case 'delete': {
         if (!c.uid || !validPath(m.path) || !canWrite(c.uid, m.path)) return this.send(c, { t: 'res', id: m.id, err: 'denied' });
