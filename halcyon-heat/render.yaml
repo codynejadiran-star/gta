@@ -1,8 +1,0 @@
-services:
-  - type: web
-    name: halcyon-heat
-    runtime: node
-    plan: free
-    buildCommand: echo "nothing to build"
-    startCommand: node server.js
-    healthCheckPath: /healthz

@@ -1,0 +1,20 @@
+name = "halcyon-heat"
+main = "src/worker.js"
+compatibility_date = "2025-06-01"
+
+# Publish on your free *.workers.dev address
+workers_dev = true
+
+# The game page and its files
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# One Durable Object holds the whole city: who's online, what they're doing, and the saves
+[[durable_objects.bindings]]
+name = "CITY"
+class_name = "City"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["City"]
