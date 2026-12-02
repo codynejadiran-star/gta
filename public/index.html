@@ -332,6 +332,7 @@ window.addEventListener('error', function (e) { var t = e.target; if (t && t.tag
 <script src="js/netcars.js"></script>
 <script src="js/netcops.js"></script>
 <script src="js/netsafe.js"></script>
+<script src="js/nettraffic.js"></script>
 <script>
 HUD.hitmark = function(kind){ const h = document.getElementById('hitm'); h.className = kind === 'kill' || kind === 'head' ? kind : ''; h.style.opacity = 1; clearTimeout(this._hm); this._hm = setTimeout(() => h.style.opacity = 0, kind === 'hit' || !kind ? 140 : 380); if (kind === 'head' || kind === 'kill') { const k = document.getElementById('killpop'); k.textContent = kind === 'head' ? 'HEADSHOT' : 'TAKEDOWN'; k.classList.remove('show'); void k.offsetWidth; k.classList.add('show'); } };
 window.addEventListener('load', () => {
