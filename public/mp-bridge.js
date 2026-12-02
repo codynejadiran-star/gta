@@ -22,12 +22,14 @@
   }
   function later() { setTimeout(connect, Math.min(10000, 500 * Math.pow(2, retry++))); }
   function raw(o) { try { ws.send(JSON.stringify(o)); } catch (e) { } }
+  let lastPresJ = '', lastPresT = 0;
   function out(o) { if (open) raw(o); else if (queue.length < 200) queue.push(o); }
   function call(o) { return new Promise((res, rej) => { const id = nextId++; o.id = id; pending.set(id, { res, rej }); out(o); setTimeout(() => { if (pending.has(id)) { pending.delete(id); rej(new Error('timeout')); } }, 10000); }); }
   function onMsg(m) {
     if (m.t === 'hello') myPeer = m.peer;
     else if (m.t === 'joined') myPeer = m.peer;
     else if (m.t === 'peers') { lastPeers = m.peers.map(p => Object.assign({}, p, { sameTab: p.peer === myPeer })); for (const f of peerFns) try { f({ peers: lastPeers }); } catch (e) { console.error(e); } }
+    else if (m.t === 'pdelta' && lastPeers) { const at = new Map(lastPeers.map((p, i) => [p.peer, i])); lastPeers = lastPeers.slice(); for (const u of m.upd || []) { const row = Object.assign({}, u, { sameTab: u.peer === myPeer }); if (at.has(u.peer)) lastPeers[at.get(u.peer)] = row; else lastPeers.push(row); } for (const f of peerFns) try { f({ peers: lastPeers }); } catch (e) { console.error(e); } }
     else if (m.t === 'msg') { const fs = topicFns.get(m.topic); if (fs) for (const f of fs) try { f({ peer: m.peer, data: m.data, sameTab: !!m.sameTab }); } catch (e) { console.error(e); } }
     else if (m.t === 'res') { const p = pending.get(m.id); if (!p) return; pending.delete(m.id); if (m.err) p.rej(new Error(m.err)); else p.res(m); }
     else if (m.t === 'snap') { const s = snapFns.get(m.sub); if (s) try { s.fn(snap(m.path, m.data)); } catch (e) { console.error(e); } }
@@ -40,7 +42,7 @@
     join(name) { roomName = String(name || 'lobby'); out({ t: 'join', room: roomName }); return Promise.resolve(roomApi); },
     onPeers(fn) { peerFns.push(fn); if (lastPeers) setTimeout(() => fn({ peers: lastPeers }), 0); },
     on(topic, fn) { if (!topicFns.has(topic)) topicFns.set(topic, []); topicFns.get(topic).push(fn); },
-    presence(p) { lastPresence = p; out({ t: 'presence', p }); return Promise.resolve(); },
+    presence(p) { const j = JSON.stringify(p), now = Date.now(); if (j === lastPresJ && now - lastPresT < 1500) return Promise.resolve(); lastPresJ = j; lastPresT = now; lastPresence = p; out({ t: 'presence', p }); return Promise.resolve(); },   // standing still: no resend
     emit(topic, data) { out({ t: 'emit', topic, data }); return Promise.resolve(); },
     leave() { roomName = null; out({ t: 'leave' }); return Promise.resolve(); }
   };

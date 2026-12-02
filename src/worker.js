@@ -40,8 +40,13 @@ export class City {
     for (const p of c.subs) { const set = this.watchers.get(p); if (set) { for (const w of set) if (w.c === c) set.delete(w); if (!set.size) this.watchers.delete(p); } }
     this.leave(c);
   }
-  leave(c) { if (!c.room) return; const name = c.room, r = this.rooms.get(name); c.room = null; if (r) { r.delete(c); if (!r.size) this.rooms.delete(name); else this.peersChanged(r); } }
-  peersChanged(r) { if (r._t) return; r._t = setTimeout(() => { r._t = null; const list = [...r].map(x => ({ peer: x.peer, kind: 'viewer', presence: x.presence })); for (const x of r) this.send(x, { t: 'peers', peers: list }); }, 50); }
+  leave(c) { if (!c.room) return; const name = c.room, r = this.rooms.get(name); c.room = null; if (r) { r.delete(c); if (!r.size) { if (r._t) clearTimeout(r._t); this.rooms.delete(name); } else { r._full = true; this.peersChanged(r); } } }
+  // Presence fan-out. Joins/leaves send everyone the full list; plain movement sends only the players that changed,
+  // ~15 times a second, serialised once and shared by every socket (traffic used to grow with players squared).
+  peersChanged(r, c) { if (!r) return; if (c) (r._dirty || (r._dirty = new Set())).add(c); else r._full = true; if (r._t) return;
+    r._t = setTimeout(() => { r._t = null; const row = x => ({ peer: x.peer, kind: 'viewer', presence: x.presence }); let msg;
+      if (r._full) msg = JSON.stringify({ t: 'peers', peers: [...r].map(row) }); else if (r._dirty && r._dirty.size) msg = JSON.stringify({ t: 'pdelta', upd: [...r._dirty].filter(x => r.has(x)).map(row) });
+      r._full = false; if (r._dirty) r._dirty.clear(); if (!msg) return; for (const x of r) { try { x.ws.send(msg); } catch (e) { } } }, 66); }
   // ---- admin gifts: money, cars and properties, sent to a player by their in-game name ----
   nameOf(c) { const n = c.presence && c.presence.nm; return typeof n === 'string' ? n.trim().toLowerCase().slice(0, 18) : ''; }
   async gift(c, d) {
@@ -82,7 +87,7 @@ export class City {
         r.add(c); c.room = name; this.send(c, { t: 'joined', room: name, peer: c.peer }); this.peersChanged(r); return;
       }
       case 'leave': this.leave(c); return;
-      case 'presence': { if (!c.room) return; c.presence = m.p && typeof m.p === 'object' ? m.p : null; this.peersChanged(this.rooms.get(c.room)); await this.deliverPending(c); return; }
+      case 'presence': { if (!c.room) return; c.presence = m.p && typeof m.p === 'object' ? m.p : null; const first = !c._seen; c._seen = true; this.peersChanged(this.rooms.get(c.room), first ? null : c); await this.deliverPending(c); return; }
       case 'emit': { if (m.topic === 'gift') return this.gift(c, m.data);
         if (!c.room || !TOPICS.has(m.topic)) return; const r = this.rooms.get(c.room); if (r) for (const x of r) this.send(x, { t: 'msg', topic: m.topic, peer: c.peer, data: m.data, sameTab: x === c }); return; }
       case 'get': { if (!validPath(m.path) || !canRead(c.uid, m.path)) return this.send(c, { t: 'res', id: m.id, err: 'denied' }); const v = await db.get('d:' + m.path); return this.send(c, { t: 'res', id: m.id, data: v === undefined ? null : v }); }
