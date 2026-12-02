@@ -25,7 +25,7 @@ function canWrite(uid, p) { const s = p.split('/'); if (s[0] === 'data' && s[1] 
 function canRead(uid, p) { const s = p.split('/'); return !(s[0] === 'data' && s[1] === 'users') || s[2] === uid; }
 
 export class City {
-  constructor(state) { this.state = state; this.rooms = new Map(); this.watchers = new Map(); this.next = 1; }
+  constructor(state, env) { this.state = state; this.env = env || {}; this.rooms = new Map(); this.watchers = new Map(); this.next = 1; }
   async fetch(request) {
     const pair = new WebSocketPair(), [clientWs, ws] = Object.values(pair); ws.accept();
     const c = { ws, peer: 'p' + (this.next++) + '-' + crypto.randomUUID().slice(0, 6), uid: null, room: null, presence: null, rate: 0, rateT: Date.now(), subs: new Set(), dead: false };
@@ -42,6 +42,32 @@ export class City {
   }
   leave(c) { if (!c.room) return; const name = c.room, r = this.rooms.get(name); c.room = null; if (r) { r.delete(c); if (!r.size) this.rooms.delete(name); else this.peersChanged(r); } }
   peersChanged(r) { if (r._t) return; r._t = setTimeout(() => { r._t = null; const list = [...r].map(x => ({ peer: x.peer, kind: 'viewer', presence: x.presence })); for (const x of r) this.send(x, { t: 'peers', peers: list }); }, 50); }
+  // ---- admin gifts: money, cars and properties, sent to a player by their in-game name ----
+  nameOf(c) { const n = c.presence && c.presence.nm; return typeof n === 'string' ? n.trim().toLowerCase().slice(0, 18) : ''; }
+  async gift(c, d) {
+    const ack = (ok, msg, extra) => this.send(c, Object.assign({ t: 'msg', topic: 'giftAck', peer: c.peer, data: { ok, msg } }, extra || {}));
+    if (!d || typeof d !== 'object') return ack(false, 'Bad gift.');
+    const pass = this.env.ADMIN_PASSWORD || 'phonk';
+    if (typeof d.pass !== 'string' || d.pass.trim().toLowerCase() !== String(pass).toLowerCase()) return ack(false, 'Wrong admin password — unlock the console again.');
+    const now = Date.now(); if (now - (c.giftT || 0) < 400) return ack(false, 'Slow down a little.'); c.giftT = now;
+    const to = typeof d.to === 'string' ? d.to.trim().toLowerCase().slice(0, 18) : ''; if (!to) return ack(false, 'Type the player\'s name.');
+    let kind = d.kind, val = d.val;
+    if (kind === 'cash') { val = Math.round(Number(val)); if (!Number.isFinite(val) || val < 1 || val > 1e9) return ack(false, 'Pick an amount from $1 to $1,000,000,000.'); }
+    else if (kind === 'car' || kind === 'prop') { if (typeof val !== 'string' || !/^[\w-]{1,40}$/.test(val)) return ack(false, 'Pick something to send.'); }
+    else return ack(false, 'Unknown gift type.');
+    const from = typeof d.from === 'string' ? d.from.slice(0, 18) : 'Admin', note = typeof d.note === 'string' ? d.note.slice(0, 120) : '';
+    const g = { id: crypto.randomUUID(), kind, val, from, note, at: now };
+    let n = 0; for (const r of this.rooms.values()) for (const x of r) if (this.nameOf(x) === to) { this.send(x, { t: 'msg', topic: 'gift', peer: c.peer, data: g }); n++; }
+    if (n) return ack(true, 'Delivered to ' + d.to.trim() + '.');
+    const key = 'gift:' + to, list = (await this.state.storage.get(key)) || []; if (list.length >= 50) return ack(false, d.to.trim() + ' already has 50 gifts waiting.');
+    list.push(g); await this.state.storage.put(key, list);
+    return ack(true, d.to.trim() + ' isn\'t online right now — it\'ll arrive on their phone next time they play.');
+  }
+  async deliverPending(c) {
+    const nm = this.nameOf(c); if (!nm || c.giftChecked === nm) return; c.giftChecked = nm;
+    const key = 'gift:' + nm, list = await this.state.storage.get(key); if (!list || !list.length) return;
+    await this.state.storage.delete(key); for (const g of list) this.send(c, { t: 'msg', topic: 'gift', peer: 'admin', data: g });
+  }
   async notify(p, data) { const set = this.watchers.get(p); if (set) for (const w of set) this.send(w.c, { t: 'snap', sub: w.sub, path: p, data }); }
   async handle(c, text) {
     const now = Date.now(); if (now - c.rateT > 1000) { c.rateT = now; c.rate = 0; } if (++c.rate > 120) return;
@@ -56,8 +82,9 @@ export class City {
         r.add(c); c.room = name; this.send(c, { t: 'joined', room: name, peer: c.peer }); this.peersChanged(r); return;
       }
       case 'leave': this.leave(c); return;
-      case 'presence': { if (!c.room) return; c.presence = m.p && typeof m.p === 'object' ? m.p : null; this.peersChanged(this.rooms.get(c.room)); return; }
-      case 'emit': { if (!c.room || !TOPICS.has(m.topic)) return; const r = this.rooms.get(c.room); if (r) for (const x of r) this.send(x, { t: 'msg', topic: m.topic, peer: c.peer, data: m.data, sameTab: x === c }); return; }
+      case 'presence': { if (!c.room) return; c.presence = m.p && typeof m.p === 'object' ? m.p : null; this.peersChanged(this.rooms.get(c.room)); await this.deliverPending(c); return; }
+      case 'emit': { if (m.topic === 'gift') return this.gift(c, m.data);
+        if (!c.room || !TOPICS.has(m.topic)) return; const r = this.rooms.get(c.room); if (r) for (const x of r) this.send(x, { t: 'msg', topic: m.topic, peer: c.peer, data: m.data, sameTab: x === c }); return; }
       case 'get': { if (!validPath(m.path) || !canRead(c.uid, m.path)) return this.send(c, { t: 'res', id: m.id, err: 'denied' }); const v = await db.get('d:' + m.path); return this.send(c, { t: 'res', id: m.id, data: v === undefined ? null : v }); }
       case 'set': case 'update': case 'delete': {
         if (!c.uid || !validPath(m.path) || !canWrite(c.uid, m.path)) return this.send(c, { t: 'res', id: m.id, err: 'denied' });
