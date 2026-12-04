@@ -2,6 +2,7 @@
 // Serves the game from ./public and runs multiplayer:
 //   GET /ws        → WebSocket into the city (one Durable Object holds everyone + the shared saves)
 //   GET /healthz   → "ok"
+//   GET /version   → the deployed version id (the game polls it to tell players to refresh)
 // The page talks to it through public/mp-bridge.js, which gives the game the same room/db/user calls it has on claude.ai.
 const TOPIC_RATE = { chat: 3, kill: 3, hit: 60, fx: 20 };
 const MAX_MSG = 64 * 1024, MAX_PLAYERS = 64, TOPICS = new Set(['hit', 'fx', 'chat', 'kill']);
@@ -10,6 +11,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/healthz') return new Response('ok');
+    if (url.pathname === '/version') { const v = env.CF_VERSION_METADATA; return new Response(JSON.stringify({ v: (v && v.id) || '' }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } }); }
     if (url.pathname === '/ws') {
       if ((request.headers.get('upgrade') || '').toLowerCase() !== 'websocket') return new Response('Expected WebSocket', { status: 426 });
       return env.CITY.get(env.CITY.idFromName('halcyon')).fetch(request);
