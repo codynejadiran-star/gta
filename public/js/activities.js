@@ -146,8 +146,8 @@ const Activities = {
     HUD.subtitle('Russel (text)', 'Brinkley cash van on the move near you — the $ on your map. Shoot it up or ram it until the back doors give. Brother Amen did not hear this from me.', 7);
     E.update = () => {
       if (!E.cracked && (v.exploded || v.removed || v.hp < v.maxHp * 0.55)) { E.cracked = true; E.running = true; E.t = 60; if (v.ai) v.ai.cruise = 0;
-        for (let k = 0; k < 4; k++) { const q = World.collideCircle(v.x - Math.sin(v.h) * (v.def.L / 2 + 2.5) + Math.cos(v.h) * (k - 1.5) * 1.6, v.z - Math.cos(v.h) * (v.def.L / 2 + 2.5) - Math.sin(v.h) * (k - 1.5) * 1.6, 0.7, 0); Pickups.spawn('cash', q.x, q.z, 3000 + this.rank * 150); }
-        Wanted.set(Math.max(Wanted.level, 2)); HUD.banner('VAN CRACKED', 'Grab the cash and lose the cops', '#2ecc71'); this.addXP(200, 'cash van'); this.bump('van'); E.blip = null; }
+        for (let k = 0; k < 4; k++) { const q = World.collideCircle(v.x - Math.sin(v.h) * (v.def.L / 2 + 2.5) + Math.cos(v.h) * (k - 1.5) * 1.6, v.z - Math.cos(v.h) * (v.def.L / 2 + 2.5) - Math.sin(v.h) * (k - 1.5) * 1.6, 0.7, 0); Pickups.spawn('cash', q.x, q.z, 75000); }   // 4 bags x $75,000 = $300,000
+        Wanted.set(Math.max(Wanted.level, 2)); HUD.banner('VAN CRACKED', 'Grab the $300,000 and lose the cops', '#2ecc71'); this.addXP(200, 'cash van'); this.bump('van'); E.blip = null; }
       if (E.cracked && Wanted.level === 0) { E.running = false; this.endEnc(); return; }
       if (!E.cracked) E.blip = { x: v.x, z: v.z, color: '#2ecc71', label: '$' };
       if (E.cracked && E.t <= 0) { E.running = false; this.endEnc(); }
